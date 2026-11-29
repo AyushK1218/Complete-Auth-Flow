@@ -179,7 +179,7 @@ curl -i -b cookies.txt -c cookies.txt \
   http://localhost:3000/api/auth/logout
 ```
 
-Responses include a `message` field. Successful login and refresh responses also include `accessToken`. Common failure responses include duplicate registration (`409`), invalid credentials or unverified email (`401`), and invalid OTP (`400`). Refresh and logout return status `400` for an invalid session, while an invalid refresh session currently returns status `200` with an error message.
+Responses include a `message` field. Successful login and refresh responses also include `accessToken`. Common failure responses include duplicate registration (`409`), invalid credentials or unverified email (`401`), and invalid OTP (`400`). Logout returns status `400` for an invalid session; an invalid refresh session currently returns status `200` with an error message.
 
 ## Data model overview
 
