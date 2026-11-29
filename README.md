@@ -22,7 +22,7 @@ The access token is brief by design, limiting the time window for a stolen token
 - Password-based login for verified accounts.
 - Short-lived access JWT and longer-lived refresh JWT.
 - Hashed refresh-token values in per-login session records.
-- Refresh-token rotation and per-session or all-session logout.
+- Refresh-token rotation, per-session logout, and logout from all sessions.
 - Session metadata recording (IP address and user agent).
 - MongoDB persistence through Mongoose.
 
@@ -56,7 +56,13 @@ flowchart LR
 3. **Login:** `POST /api/auth/login` checks the account and password, creates a session containing a hash of the refresh token and request metadata, then returns an access token and sets the refresh-token cookie.
 4. **Call protected API:** Send the access token in the `Authorization` header. The included `GET /api/auth/get-me` endpoint verifies the JWT and returns the account's username and email.
 5. **Refresh:** `GET /api/auth/refresh-token` reads the refresh cookie, verifies the JWT and its matching non-revoked session record, rotates the refresh token, updates the stored hash, and returns a fresh access token.
-6. **Sign out:** `GET /api/auth/logout` revokes the session matching the refresh cookie. `GET /api/auth/logout-all` revokes all non-revoked sessions for the user represented by that cookie.
+6. **Sign out:** `GET /api/auth/logout` revokes the session matching the refresh cookie. `GET /api/auth/logout-all` revokes every non-revoked session belonging to the user represented by that cookie.
+
+### Multiple sessions and logout
+
+Each successful login creates a separate MongoDB session record with its own refresh-token hash, IP address, and user-agent value. This allows the same account to stay signed in on multiple browsers or devices independently. Refreshing or logging out from one device operates on the session identified by that device's refresh cookie; it does not affect the account's other sessions.
+
+Use `/api/auth/logout-all` to sign out across devices: it identifies the account from the current refresh token and marks all of that user's active session records as revoked, then clears the current browser's refresh cookie. Other devices' cookies are not remotely cleared, but their refresh tokens can no longer be used to obtain new access tokens. Already-issued access tokens remain usable until they expire because the current API does not check session revocation on every access-token request.
 
 ## Project structure
 
@@ -116,7 +122,7 @@ flowchart LR
 
    The server listens on `http://localhost:3000` and initiates a MongoDB connection. The current startup code does not wait for the connection to finish before starting the HTTP listener.
 
-The current cookie is configured with `secure: true`, so use HTTPS for browser-based refresh and logout flows. The plain-HTTP `curl` examples illustrate request shapes; to exercise the cookie flow, run the API over HTTPS or use an appropriately isolated local-development cookie setting.
+The current cookie is configured with `secure: true`, so use HTTPS for browser-based refresh and logout flows.
 
 ## API reference
 
@@ -132,52 +138,15 @@ All routes are mounted at `/api/auth`. Request and response bodies use JSON unle
 | `GET` | `/logout` | Revoke the current refresh-token session and clear its cookie. |
 | `GET` | `/logout-all` | Revoke all refresh-token sessions for the current user and clear its cookie. |
 
-### Example: register and verify
+### Using an access token
 
-```sh
-curl -i http://localhost:3000/api/auth/register \
-  -H 'Content-Type: application/json' \
-  -d '{"username":"sam","email":"sam@example.com","password":"example-password"}'
+After login, send the returned access token with protected requests:
+
+```http
+Authorization: Bearer <access-token>
 ```
 
-The verification code is sent by email. Submit it with the same email address:
-
-```sh
-curl -i http://localhost:3000/api/auth/verify-email \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"sam@example.com","otp":"123456"}'
-```
-
-### Example: login and access a protected endpoint
-
-Save the refresh cookie in a cookie jar; retain the access token from the JSON response:
-
-```sh
-curl -i -c cookies.txt http://localhost:3000/api/auth/login \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"sam@example.com","password":"example-password"}'
-```
-
-```sh
-curl -i http://localhost:3000/api/auth/get-me \
-  -H 'Authorization: Bearer <access-token>'
-```
-
-### Example: refresh and logout
-
-The cookie jar sends the refresh cookie to the refresh endpoint and stores its rotated replacement:
-
-```sh
-curl -i -b cookies.txt -c cookies.txt \
-  http://localhost:3000/api/auth/refresh-token
-```
-
-Log out of the session represented by the cookie:
-
-```sh
-curl -i -b cookies.txt -c cookies.txt \
-  http://localhost:3000/api/auth/logout
-```
+The refresh and logout endpoints use the `refreshToken` cookie set at login; browser clients should allow the cookie to be sent with those requests. All routes, inputs, and responses are listed above.
 
 Responses include a `message` field. Successful login and refresh responses also include `accessToken`. Common failure responses include duplicate registration (`409`), invalid credentials or unverified email (`401`), and invalid OTP (`400`). Logout returns status `400` for an invalid session; an invalid refresh session currently returns status `200` with an error message.
 
